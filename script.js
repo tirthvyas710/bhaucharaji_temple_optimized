@@ -144,7 +144,7 @@
   });
 
   // Desktop subtle custom cursor & magnetic buttons.
-  
+
 // ========================================
 // PREMIUM DUAL CUSTOM CURSOR
 // ========================================
@@ -253,13 +253,18 @@ if (
     });
 }
 
-  // Background music.
+  // ==========================================================================
+  // BACKGROUND MUSIC
+  // Plays automatically when the site opens (after the preloader). The visitor
+  // can pause / resume with the music button. Browsers block audible autoplay
+  // until the visitor interacts, so if the automatic start is blocked the first
+  // click / tap / key press anywhere on the page starts the music instead.
+  // ==========================================================================
   const siteAudio = $("#site-audio");
   const musicButton = $("#music-toggle");
   const musicLabel = $("#music-toggle-label");
   const musicHint = $("#music-toggle-hint");
   const musicStatus = $("#music-status");
-  const MUSIC_STORAGE_KEY = "bahucharaji-music-preference";
   const MUSIC_VOLUME = 0.38;
   let musicState = "off";
   let musicFadeFrame = 0;
@@ -278,13 +283,6 @@ if (
       blocked: ["સાંભળવા ટૅપ કરો", "સાંભળવા ટૅપ કરો", "મંદિરનું સંગીત શરૂ કરવા ટૅપ કરો", "બ્રાઉઝરે આપમેળે સંગીત શરૂ થવા દીધું નથી. સંગીત બટન દબાવો."],
       unavailable: ["સંગીત ઉપલબ્ધ નથી", "MP3 ફાઇલ ઉમેરો", "મંદિરની સંગીત ફાઇલ ઉપલબ્ધ નથી", "સંગીત માટે assets/audio/temple-ambient.mp3 ઉમેરો."]
     }
-  };
-
-  const saveMusicPreference = value => {
-    try { localStorage.setItem(MUSIC_STORAGE_KEY, value); } catch (_) { /* Storage may be disabled. */ }
-  };
-  const readMusicPreference = () => {
-    try { return localStorage.getItem(MUSIC_STORAGE_KEY) || "auto"; } catch (_) { return "auto"; }
   };
 
   const renderMusicState = state => {
@@ -322,30 +320,54 @@ if (
     renderMusicState("unavailable");
   };
 
-  const playTempleMusic = async userInitiated => {
+  // First-interaction fallback for browsers that block audible autoplay.
+  const unlockEvents = ["pointerup", "touchend", "keydown", "click"];
+  let unlockArmed = false;
+
+  const disarmMusicUnlock = () => {
+    if (!unlockArmed) return;
+    unlockArmed = false;
+    unlockEvents.forEach(type => document.removeEventListener(type, onFirstGesture, true));
+  };
+
+  const onFirstGesture = event => {
+    // Let the music button handle its own clicks (otherwise it would start, then instantly pause).
+    if (event.target instanceof Element && event.target.closest("#music-toggle")) return;
+    if (event.type === "keydown" && event.key === "Escape") return;
+    disarmMusicUnlock();
+    playTempleMusic();
+  };
+
+  const armMusicUnlock = () => {
+    if (unlockArmed) return;
+    unlockArmed = true;
+    unlockEvents.forEach(type => document.addEventListener(type, onFirstGesture, true));
+  };
+
+  const playTempleMusic = async () => {
     if (!siteAudio || musicUnavailable) return;
     try {
       window.cancelAnimationFrame(musicFadeFrame);
       musicFadeFrame = 0;
       siteAudio.volume = 0;
-      const playRequest = siteAudio.play();
-      if (playRequest && typeof playRequest.then === "function") await playRequest;
+      await siteAudio.play();
+      disarmMusicUnlock();
       renderMusicState("playing");
-      if (userInitiated) saveMusicPreference("on");
       fadeMusicTo(MUSIC_VOLUME, 850);
     } catch (error) {
       if (error && error.name === "NotAllowedError") {
         renderMusicState("blocked");
+        armMusicUnlock(); // start on the visitor's first interaction
       } else {
         markMusicUnavailable();
-        console.warn("Temple music could not be played. Check the local MP3 path.", error);
+        console.warn("Temple music could not be played. Check the audio file path.", error);
       }
     }
   };
 
   const pauseTempleMusic = async () => {
     if (!siteAudio) return;
-    saveMusicPreference("off");
+    disarmMusicUnlock();
     renderMusicState("off");
     await fadeMusicTo(0, 260);
     siteAudio.pause();
@@ -356,7 +378,7 @@ if (
     siteAudio.addEventListener("error", markMusicUnavailable);
     musicButton.addEventListener("click", () => {
       if (!siteAudio.paused) pauseTempleMusic();
-      else playTempleMusic(true);
+      else playTempleMusic();
     });
     renderMusicState("off");
   }
@@ -647,6 +669,7 @@ if (
       initLenis();
       initScrollAnimations();
       animateHeroEntrance();
+      if (siteAudio && musicButton) playTempleMusic();
       return;
     }
 
@@ -714,8 +737,10 @@ if (
       initLenis();
       initScrollAnimations();
 
-      if (readMusicPreference() !== "off" && siteAudio && musicButton) {
-        window.setTimeout(() => playTempleMusic(false), 450);
+      // Start the temple music as the site opens. If the browser blocks it,
+      // the first click / tap / key press will start it (see armMusicUnlock).
+      if (siteAudio && musicButton) {
+        window.setTimeout(() => { if (siteAudio.paused) playTempleMusic(); }, 450);
       }
 
       if (!reducedMotion && window.gsap) {
